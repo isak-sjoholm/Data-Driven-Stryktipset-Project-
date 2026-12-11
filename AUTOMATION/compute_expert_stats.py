@@ -31,7 +31,7 @@ from google.oauth2.service_account import Credentials
 
 SERVICE_ACCOUNT_FILE = "stryktipset-priors-automation-27f390beda4d.json"
 SHEET_ID = "1O7dHCXAblAGXLAzOKYQ93hr7DTkFUv7iqEg2aUkaidY"
-EXPERTS = ["Ludde", "Isak", "Fredrik"]
+EXPERTS = ["Ludde", "Isak", "Fredrik", "Christer"]
 GAMES = [f"game_{i}" for i in range(1, 14)]
 PAYOUTS = {13: "utd_13", 12: "utd_12", 11: "utd_11", 10: "utd_10"}
 

@@ -205,7 +205,7 @@ rounds = rounds[rounds["Omgång"] != ""]
 rounds["Omgång"] = pd.to_datetime(rounds["Omgång"])
 rounds["Rätt"] = pd.to_numeric(rounds["Rätt"])
 
-experter = ["Isak", "Ludde", "Fredrik"]
+experter = ["Isak", "Ludde", "Fredrik", "Christer"]
 
 ratt = rounds.pivot_table(index="Omgång", columns="Expert", values="Rätt").reset_index()
 ratt["Omgång"] = ratt["Omgång"].dt.strftime("%Y-%m-%d")
