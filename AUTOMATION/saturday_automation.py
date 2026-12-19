@@ -14,8 +14,12 @@ import os
 import pandas as pd
 from datetime import datetime
 import json
+import gspread
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+from google.oauth2.service_account import Credentials
 
-from AUTOMATION.automation_checker import check_experts_ready
+from AUTOMATION.automation_checker import check_experts_ready, SERVICE_ACCOUNT_FILE, SHEET_ID
 from AUTOMATION.automated_runner import (
     expand_expert_to_rows,
     compute_agreement_rank,
@@ -225,6 +229,35 @@ def run_pipeline(game_type="Stryktipset"):
 
     subject = f"{game_type} - Resultat ({datetime.now().strftime('%Y-%m-%d %H:%M')})"
     success = send_combined_results_email(RECIPIENTS, html_body, txt_attachments, subject)
+
+    # STEP 11: Save the kupong and each method's delivered rows (one row per round)
+    if success:
+        try:
+            today = datetime.now(ZoneInfo("Europe/Stockholm")).date()
+            omgang = (today + timedelta((5 - today.weekday()) % 7)).strftime("%Y-%m-%d")
+            match_cols = [f"m{i}" for i in range(1, 14)]
+            method_cells = [" ".join("".join(str(v).strip() for v in r) for r in ranked[match_cols].head(TOP_N).values)
+                            for ranked in (agreement_ranked, payout_ranked, value_ranked)]
+            sheet = gspread.authorize(Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=["https://www.googleapis.com/auth/spreadsheets"])).open_by_key(SHEET_ID)
+            for tab, header, values in [
+                ("Historical Kuponger", ["Omgång", "kupong_raw_stryktipset"], [omgang, raw_kupong]),
+                ("Historical Method Rows", ["Omgång", "members", "top_n", "agreement", "payout", "value"],
+                 [omgang, int(sheet_df["player_name"].nunique()), TOP_N, *method_cells]),
+            ]:
+                try:
+                    ws = sheet.worksheet(tab)
+                except gspread.WorksheetNotFound:
+                    ws = sheet.add_worksheet(title=tab, rows=200, cols=len(header))
+                    ws.update(values=[header], range_name="A1", value_input_option="RAW")
+                existing = ws.col_values(1)
+                if omgang in existing:
+                    ws.update(values=[values], range_name=f"A{existing.index(omgang) + 1}", value_input_option="RAW")
+                else:
+                    ws.append_row(values, value_input_option="RAW", table_range="A1")
+                print(f"[INFO] Saved Omgång {omgang} to {tab}")
+        except Exception as e:
+            print(f"[WARN] Could not save kupong and method rows: {e}")
+
 
     print("\n" + "=" * 80)
     print(f"DONE: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - Email sent: {success}")
