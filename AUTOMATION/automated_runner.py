@@ -452,6 +452,7 @@ def compute_expert_dropout_breakdown(
     agreement_pct_per_expert,
     after_secondary_filter_per_expert=None,
     method_number=1,
+    top_n=300
 ):
     """
     Builds the explanatory dropout text per expert, describing why their
@@ -503,7 +504,7 @@ def compute_expert_dropout_breakdown(
             explanations[name] = (
                 f"{pct_hist_dropped}% av raderna föll bort för att de ansågs helt osannolika att ge 13 rätt enligt historiska filter. "
                 f"{pct_secondary_dropped}% av raderna föll bort för att de hade gett mindre än 10 000 kr vid 13 rätt. "
-                f"{pct_rank_dropped}% av raderna föll bort för att de inte var bland topp 500 mest sannolika."
+                f"{pct_rank_dropped}% av raderna föll bort för att de inte var bland topp {top_n} mest sannolika."
             )
 
         elif method_number == 3:

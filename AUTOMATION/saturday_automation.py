@@ -48,7 +48,6 @@ from ANALYSIS.baseline_analysis import (
 )
 from EMAIL.email_sender import build_email_html, send_combined_results_email
 
-TOP_N = 500
 MIN_PAYOUT = 10000.0
 MIN_PROBABILITY = 0.00002
 
@@ -71,6 +70,8 @@ def run_pipeline(game_type="Stryktipset"):
         print("[INFO] Not enough experts ready. Exiting.")
         return
     print(f"[INFO] {sheet_df['player_name'].nunique()} experts ready: {', '.join(sheet_df['player_name'].unique())}")
+    TOP_N = 100 * sheet_df["player_name"].nunique()
+
 
     # STEP 2: Fetch kupong
     print("\n[STEP 2] Fetching kupong...")
@@ -188,6 +189,7 @@ def run_pipeline(game_type="Stryktipset"):
             agreement_pct_per_expert,
             after_secondary_filter_per_expert=secondary_counts,
             method_number=method_number,
+            top_n=TOP_N
         )
 
         method_results[method_key] = {
