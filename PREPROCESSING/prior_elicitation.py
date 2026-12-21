@@ -306,7 +306,7 @@ def compute_consensus_prior_and_k(priors_list, k_max=10, tau=0.30):
         dist = _avg_pairwise_l1(player_dists, weights_raw)
 
         agreement_strength = 1.0 - min(1.0, dist / float(tau))
-        player_factor = len(player_dists) / 3.0
+        player_factor = min(1.0, len(player_dists) / 3.0)
         conf_factor = float(weights_raw.mean())
 
         k = int(round(k_max * agreement_strength * player_factor * conf_factor))
