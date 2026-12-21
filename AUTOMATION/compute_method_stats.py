@@ -30,12 +30,11 @@ Expected payout of a row r = P(outcome = r) * payout13(r)
   + sum over j = 1, 2, 3 (12, 11, 10 correct) of the sum over all outcomes x that differ from r in exactly j
     matches of P(x) * payout_j(x).
 Payout13(r) = pot * (1 - exp(-lambda)) / lambda * calibration factor (lambda = turnover * product of the
-
 Svenska Folket shares of r, pot = 0.65 * 0.4 * turnover; factors fitted on 919 rounds 2008-2026). Payout_j(x) =
 0.65 * share_j / (P_folk(exactly j wrong vs x) + 1 / turnover), the model payout if x is the outcome, where
 share_k is 40 / 15 / 12 / 25 % of the turnover for 13 / 12 / 11 / 10 correct. The sums over outcomes at
-distance j are computed for all 3^13 rows at once, one match at a time. Turnover per round from the
-TipsXtra summary (median if missing or 0).
+distance j are computed for all 3^13 rows at once, one match at a time. The turnover is fixed at the median
+over all rounds (TURNOVER), since it cancels out for the rows our methods deliver.
 Expected ROI per member = (expected payout - rows) / members. Theoretical payout per winning row in
 Method Stats = total expected payout / total expected number of rows, over all weeks.
 
@@ -50,9 +49,7 @@ Usage:
     python -m AUTOMATION.compute_method_stats --dry-run
 """
 
-import os
 import sys
-from datetime import date
 from itertools import combinations, product
 
 import gspread
@@ -60,7 +57,7 @@ import numpy as np
 import pandas as pd
 from google.oauth2.service_account import Credentials
 
-from ANALYSIS.baseline_analysis import RAW_DIR, parse_kupong
+from ANALYSIS.baseline_analysis import parse_kupong
 from AUTOMATION.compute_expert_stats import SERVICE_ACCOUNT_FILE, SHEET_ID, GAMES, PAYOUTS, read_tab, write_tab
 
 METHODS = ["agreement", "payout", "value"]
@@ -72,7 +69,7 @@ LEVELS = [13, 12, 11, 10]
 SHARE = np.array([0.40, 0.15, 0.12, 0.25])
 POW3 = (3 ** np.arange(13)).astype(np.int32)
 SHAPE = (3,) * 13
-SUMMERING = "TipsXtra_Stryk_Euro_Statistik_Summering (1).csv"
+TURNOVER = 22170156.0
 EDGES = [918, 19989, 56791, 142210, 426981, 1161910, 8400092]
 FACTORS = [1.279, 1.643, 1.812, 1.668, 1.959, 1.541]
 
@@ -133,15 +130,6 @@ def compute_method_stats(method_rows, results, kuponger):
     results = results[results[GAMES].isin(["1", "X", "2"]).all(axis=1)
                       & results[list(PAYOUTS.values())].notna().all(axis=1)]
 
-    # Turnover per round; missing or 0 means the median is used
-    summ = pd.read_csv(os.path.join(RAW_DIR, SUMMERING), sep=";", dtype=str)
-    summ = summ[summ["produktnamn"] == "Stryktipset"].copy()
-    summ["omg"] = summ["omg"].astype(int)
-    summ["turnover"] = pd.to_numeric(summ["turnover"].str.replace(",", ".").str.replace(r"\s", "", regex=True), errors="coerce")
-    turnover = summ.drop_duplicates(subset="omg").set_index("omg")["turnover"]
-    turnover_by_omg = turnover[turnover > 0].to_dict()
-    median_turnover = float(np.median(list(turnover_by_omg.values())))
-
     df = method_rows.merge(results, on="Omgång")
     df = df[df["members"].astype(int) <= MAX_MEMBERS]
     rows = []
@@ -149,8 +137,6 @@ def compute_method_stats(method_rows, results, kuponger):
     for _, r in df.iterrows():
         facit = np.array([r[g] for g in GAMES])
         members = int(r["members"])
-        iso = date.fromisoformat(r["Omgång"]).isocalendar()
-        turn = turnover_by_omg.get(iso[0] * 100 + iso[1], median_turnover)
         kupong = parse_kupong(kupong_by_round[r["Omgång"]])
         sv = kupong[["sv1", "svx", "sv2"]].to_numpy(dtype=float)
         sv_share = np.maximum(sv / sv.sum(axis=1, keepdims=True), 1e-6)
@@ -159,13 +145,13 @@ def compute_method_stats(method_rows, results, kuponger):
         # Expected payout per level for every one of the 3^13 rows (see the docstring)
         all_odds = exact_chances(ALL_IDX, imp)
         all_folk = exact_chances(ALL_IDX, sv_share)
-        lam = turn * all_folk[:, 0]
-        model13 = 0.65 * SHARE[0] * turn * (-np.expm1(-lam)) / lam
+        lam = TURNOVER * all_folk[:, 0]
+        model13 = 0.65 * SHARE[0] * TURNOVER * (-np.expm1(-lam)) / lam
         pay13 = model13 * np.array(FACTORS)[np.clip(np.searchsorted(EDGES, model13, side="right") - 1, 0, len(FACTORS) - 1)]
         exp_level = np.zeros((len(ALL_IDX), 4))
         exp_level[:, 0] = all_odds[:, 0] * pay13
         for j in (1, 2, 3):
-            f = all_odds[:, 0] * 0.65 * SHARE[j] / (all_folk[:, j] + 1 / turn)
+            f = all_odds[:, 0] * 0.65 * SHARE[j] / (all_folk[:, j] + 1 / TURNOVER)
             s = [f.reshape(SHAPE)] + [np.zeros(SHAPE) for _ in range(j)]
             for axis in range(13):
                 other = [x.sum(axis=axis, keepdims=True) - x for x in s]
