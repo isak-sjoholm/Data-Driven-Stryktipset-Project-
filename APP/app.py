@@ -26,6 +26,7 @@ if "sh" not in st.session_state:
     st.session_state["cr"] = st.session_state["sh"].worksheet("Current Round").get_all_values()
     st.session_state["stats"] = st.session_state["sh"].worksheet("Stats").get_all_values()
     st.session_state["rounds"] = st.session_state["sh"].worksheet("Stats Rounds").get_all_values()
+    st.session_state["method_stats"] = st.session_state["sh"].worksheet("Method Stats").get_all_values()
 sh = st.session_state["sh"]
 
 v = st.session_state.get("v", 0)
@@ -195,6 +196,30 @@ st.dataframe(
         subset=tal_kolumner,
         axis=0,
     ).format("{:g}", subset=tal_kolumner),
+    hide_index=True,
+)
+
+st.subheader("Metoder")
+
+values = st.session_state["method_stats"]
+
+metoder = pd.DataFrame(values[1:], columns=values[0])
+metoder = metoder[["Metod", "Snitt antal rätt", "Snitt ROI (kr) per vecka och medlem", "Snitt förväntad ROI (kr) per vecka och medlem"]]
+for col in metoder.columns[1:]:
+    metoder[col] = pd.to_numeric(metoder[col].str.replace("−", "-").str.replace(r"\s", "", regex=True).str.replace(",", "."))
+
+metod_kolumner = list(metoder.columns[1:])
+st.dataframe(
+    metoder.style.apply(
+        lambda s: [
+            "background-color: #A0E883; color: black" if x == s.max()
+            else "background-color: #E28787; color: black" if x == s.min()
+            else "background-color: #F4F48C; color: black"
+            for x in s
+        ],
+        subset=metod_kolumner,
+        axis=0,
+    ).format("{:g}", subset=metod_kolumner),
     hide_index=True,
 )
 
