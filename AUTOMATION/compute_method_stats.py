@@ -71,7 +71,7 @@ POW3 = (3 ** np.arange(13)).astype(np.int32)
 SHAPE = (3,) * 13
 TURNOVER = 22170156.0
 EDGES = [918, 19989, 56791, 142210, 426981, 1161910, 8400092]
-FACTORS = [1.279, 1.643, 1.812, 1.668, 1.959, 1.541]
+FACTORS = [1.279, 1.781, 1.767, 1.544, 1.600, 1.064]
 
 # All 3^13 rows in code order: row number = sum of sign index (0 = '1', 1 = 'X', 2 = '2') * 3^match
 ALL_IDX = ((np.arange(3 ** 13)[:, None] // POW3) % 3).astype(np.uint8)
