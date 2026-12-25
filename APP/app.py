@@ -203,14 +203,27 @@ st.subheader("Metoder")
 
 values = st.session_state["method_stats"]
 
+roi_kol = "Snitt ROI (kr) per vecka och medlem"
+se_kol = "Std.fel ROI (kr) per vecka och medlem"
+exp_roi_kol = "Snitt förväntad ROI (kr) per vecka och medlem"
+
 metoder = pd.DataFrame(values[1:], columns=values[0])
-metoder = metoder[["Metod", "Snitt antal rätt", "Snitt ROI (kr) per vecka och medlem", "Snitt förväntad ROI (kr) per vecka och medlem"]]
+metoder = metoder[["Metod", roi_kol, se_kol, "Snitt antal rätt", exp_roi_kol, "Snitt förväntat antal rätt", "Teoretisk utdelning 13 rätt (kr)"]]
 for col in metoder.columns[1:]:
     metoder[col] = pd.to_numeric(metoder[col].str.replace("−", "-").str.replace(r"\s", "", regex=True).str.replace(",", "."))
 
-metod_kolumner = list(metoder.columns[1:])
+tabell = pd.DataFrame({
+    ("", "Metod"): metoder["Metod"],
+    ("Utfall so far:", "ROI per vecka och medlem"): metoder[roi_kol],
+    ("Utfall so far:", "Snitt Antal Rätt"): metoder["Snitt antal rätt"],
+    ("Förväntat utfall över tid:", "ROI per vecka och medlem"): metoder[exp_roi_kol],
+    ("Förväntat utfall över tid:", "Snitt Antal Rätt"): metoder["Snitt förväntat antal rätt"],
+    ("Förväntat utfall över tid:", "Snitt Utdelning vid 13 rätt"): metoder["Teoretisk utdelning 13 rätt (kr)"],
+})
+
+metod_kolumner = list(tabell.columns[1:])
 st.dataframe(
-    metoder.style.apply(
+    tabell.style.apply(
         lambda s: [
             "background-color: #A0E883; color: black" if x == s.max()
             else "background-color: #E28787; color: black" if x == s.min()
@@ -222,6 +235,25 @@ st.dataframe(
     ).format("{:g}", subset=metod_kolumner),
     hide_index=True,
 )
+
+# Spann för verklig ROI: snitt ± 2 standardfel (ca 95 %)
+metoder["Nedre"] = metoder[roi_kol] - 2 * metoder[se_kol]
+metoder["Övre"] = metoder[roi_kol] + 2 * metoder[se_kol]
+for i, rad in metoder.iterrows():
+    andra = metoder.drop(i)
+    if (rad["Övre"] < andra["Nedre"]).any():
+        kommentar = "Spela aldrig denna metod"
+    elif (rad["Nedre"] > andra["Övre"]).all():
+        kommentar = "Spela alltid denna metod"
+    elif rad["Övre"] == metoder["Övre"].max() and rad["Nedre"] == metoder["Nedre"].max():
+        kommentar = "Bästa metoden just nu, men ännu osäkert"
+    elif rad["Övre"] == metoder["Övre"].max():
+        kommentar = "Spela denna metod för högre risk men högre potential"
+    elif rad["Nedre"] == metoder["Nedre"].max():
+        kommentar = "Spela denna metod för lägre risk men lägre potential"
+    else:
+        kommentar = "Ingen tydlig slutsats, inte bättre än någon annan metod"
+    st.markdown(f"**{rad['Metod']}:** {kommentar}")
 
 values = st.session_state["rounds"]
 

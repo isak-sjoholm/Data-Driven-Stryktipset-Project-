@@ -10,6 +10,7 @@ by how well they match the expert panel's picks.
 import pandas as pd
 import itertools
 
+from AUTOMATION.payout_model import payout13
 
 def expand_expert_to_rows(df_expert):
     """
@@ -116,11 +117,10 @@ def compute_agreement_rank(unique_rows, expert_panel, baseline_df):
 
 def compute_expected_payout(row, baseline_df):
     """
-    Computes expected 13-rätt payout for one row, using:
-        payout = (0.65 * 0.4) / (product of Svenska Folket % across all
-                  13 matches, as fractions)
-    The turnover assumption cancels out algebraically, so it's not a
-    parameter here - see project notes.
+    Computes expected 13-rätt payout for one row from the product of the
+    Svenska Folket % across all 13 matches (as fractions), using the corrected
+    payout model in AUTOMATION/payout_model.py (pot limit and calibration
+    fitted on rounds from 2020 onwards).
 
     Args:
         row: a single row with columns m1..m13
@@ -140,10 +140,7 @@ def compute_expected_payout(row, baseline_df):
         sv_pct = sv_lookup.get(m, {}).get(pick, 1e-6)
         sv_product *= (sv_pct / 100.0)
 
-    if sv_product <= 0:
-        return 0.0
-
-    return (0.65 * 0.4) / sv_product
+    return float(payout13(sv_product))
 
 
 def compute_payout_rank(unique_rows, baseline_df, min_payout=500.0):

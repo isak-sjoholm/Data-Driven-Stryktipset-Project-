@@ -13,6 +13,9 @@ from AUTOMATION.automated_runner import (
     compute_payout_rank,
     compute_value_rank,
 )
+
+from AUTOMATION.payout_model import payout13
+
 from PREPROCESSING.prior_elicitation import (
     convert_picks_to_priors,
     compute_consensus_prior_and_k,
@@ -111,8 +114,7 @@ def probs_and_payouts(rows):
         b = baseline_updated[baseline_updated["match_nr"].astype(int) == m].iloc[0]
         prob *= picks.map({"1": b["imp1"], "X": b["impx"], "2": b["imp2"]}).fillna(1e-9).astype(float).values
         sv_prod *= picks.map({"1": b["sv1"], "X": b["svx"], "2": b["sv2"]}).fillna(1e-6).astype(float).values / 100.0
-    payout = np.where(sv_prod <= 0, 0.0, (0.65 * 0.4) / np.where(sv_prod <= 0, 1.0, sv_prod))
-    return prob, payout
+    return prob, payout13(sv_prod)
 
 
 def payout_rank_fast(rows, prob, payout, min_payout):

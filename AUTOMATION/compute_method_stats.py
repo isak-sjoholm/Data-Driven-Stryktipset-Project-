@@ -5,13 +5,14 @@ Reads each method's delivered rows from "Historical Method Rows", the kupongs fr
 "Historical Kuponger" and the actual outcomes plus payouts from "Historical Results",
 scores every method for every finished round, and writes two tabs:
 
-  Method Stats   one row per method: best week, average correct, ROI, and for 13 / 12+ / 11+ / 10+ correct
-                 how often it happened (fraction of weeks), the theoretical chance (average over weeks)
-                 and the average payout per member in the weeks it happened (N/A if never),
-                 the share of weeks as best method, then the theoretical payout per winning row for
-                 13 / 12 / 11 / 10 correct and the average expected ROI
+  Method Stats   one row per method: best week, average correct, expected average correct, ROI with its standard
+                 error, and for 13 / 12+ / 11+ / 10+ correct how often it happened (fraction of weeks), the
+                 theoretical chance (average over weeks) and the average payout per member in the weeks it
+                 happened (N/A if never), the share of weeks as best method, then the theoretical payout per
+                 winning row for 13 / 12 / 11 / 10 correct and the average expected ROI
   Method Rounds  one row per method and round (rows per correct count, payout, ROI, theoretical chances,
-                 expected number of rows and expected payout per correct count, expected ROI)
+                 expected number of rows and expected payout per correct count, expected best correct,
+                 expected ROI)
 
 A method's rows cost 1 kr each. The payout is the number of rows with 13/12/11/10
 correct times the round's payout per row (utd_13 ... utd_10). ROI per member is
@@ -19,22 +20,29 @@ correct times the round's payout per row (utd_13 ... utd_10). ROI per member is
 A round is only scored once all 13 outcomes and all four payouts are filled in, and
 rounds with more than MAX_MEMBERS members are skipped.
 
+Standard error of the ROI = standard deviation of the weekly ROI per member divided by the square root of the
+number of weeks.
+
 Theoretical chance of at least N correct = probability that at least one of the method's rows has N or more
 correct, computed exactly: all outcomes within 13 - N matches of any delivered row are collected once
 (no double counting) and their probabilities are summed. Probabilities are the odds-implied ones from the
 kupong (1/odds, normalised) with independent matches, without the experts.
+
+Expected best correct (compared with "Bästa rätt", the number of correct on the method's best row) =
+13 - sum over all 3^13 outcomes of P(outcome) * (number of matches where the outcome differs from the nearest
+delivered row). The nearest-row distance is computed for all outcomes at once, one match at a time.
 
 Expected number of rows with exactly k correct = sum over the delivered rows of the odds-implied chance of
 exactly k correct.
 Expected payout of a row r = P(outcome = r) * payout13(r)
   + sum over j = 1, 2, 3 (12, 11, 10 correct) of the sum over all outcomes x that differ from r in exactly j
     matches of P(x) * payout_j(x).
-Payout13(r) = pot * (1 - exp(-lambda)) / lambda * calibration factor (lambda = turnover * product of the
-Svenska Folket shares of r, pot = 0.65 * 0.4 * turnover; factors fitted on 919 rounds 2008-2026). Payout_j(x) =
-0.65 * share_j / (P_folk(exactly j wrong vs x) + 1 / turnover), the model payout if x is the outcome, where
-share_k is 40 / 15 / 12 / 25 % of the turnover for 13 / 12 / 11 / 10 correct. The sums over outcomes at
-distance j are computed for all 3^13 rows at once, one match at a time. The turnover is fixed at the median
-over all rounds (TURNOVER), since it cancels out for the rows our methods deliver.
+Payout13(r) and the corrected payout for 12 / 11 / 10 correct come from AUTOMATION/payout_model.py (curves fitted on
+rounds from 2020 onwards; they include the pot limit, the 10 kr minimum payout and zero payouts as averages).
+Payout_j(x) = corrected(13 - j, 0.65 * share_j / (P_folk(exactly j wrong vs x) + 1 / turnover)), the model payout
+if x is the outcome, where share_k is 40 / 15 / 12 / 25 % of the turnover for 13 / 12 / 11 / 10 correct. The sums
+over outcomes at distance j are computed for all 3^13 rows at once, one match at a time. The turnover is fixed at
+the median over all rounds (TURNOVER), since it cancels out for the rows our methods deliver.
 Expected ROI per member = (expected payout - rows) / members. Theoretical payout per winning row in
 Method Stats = total expected payout / total expected number of rows, over all weeks.
 
@@ -59,19 +67,20 @@ from google.oauth2.service_account import Credentials
 
 from ANALYSIS.baseline_analysis import parse_kupong
 from AUTOMATION.compute_expert_stats import SERVICE_ACCOUNT_FILE, SHEET_ID, GAMES, PAYOUTS, read_tab, write_tab
+from AUTOMATION.payout_model import corrected, payout13
 
 METHODS = ["agreement", "payout", "value"]
 MAX_MEMBERS = 5
 ROI = "Snitt ROI (kr) per vecka och medlem"
+ROI_SE = "Std.fel ROI (kr) per vecka och medlem"
 RATT = "Snitt antal rätt"
 EXP_ROI = "Snitt förväntad ROI (kr) per vecka och medlem"
+EXP_RATT = "Snitt förväntat antal rätt"
 LEVELS = [13, 12, 11, 10]
 SHARE = np.array([0.40, 0.15, 0.12, 0.25])
 POW3 = (3 ** np.arange(13)).astype(np.int32)
 SHAPE = (3,) * 13
 TURNOVER = 22170156.0
-EDGES = [918, 19989, 56791, 142210, 426981, 1161910, 8400092]
-FACTORS = [1.279, 1.781, 1.767, 1.544, 1.600, 1.064]
 
 # All 3^13 rows in code order: row number = sum of sign index (0 = '1', 1 = 'X', 2 = '2') * 3^match
 ALL_IDX = ((np.arange(3 ** 13)[:, None] // POW3) % 3).astype(np.uint8)
@@ -145,13 +154,12 @@ def compute_method_stats(method_rows, results, kuponger):
         # Expected payout per level for every one of the 3^13 rows (see the docstring)
         all_odds = exact_chances(ALL_IDX, imp)
         all_folk = exact_chances(ALL_IDX, sv_share)
-        lam = TURNOVER * all_folk[:, 0]
-        model13 = 0.65 * SHARE[0] * TURNOVER * (-np.expm1(-lam)) / lam
-        pay13 = model13 * np.array(FACTORS)[np.clip(np.searchsorted(EDGES, model13, side="right") - 1, 0, len(FACTORS) - 1)]
+        pay13 = payout13(all_folk[:, 0])
         exp_level = np.zeros((len(ALL_IDX), 4))
         exp_level[:, 0] = all_odds[:, 0] * pay13
         for j in (1, 2, 3):
-            f = all_odds[:, 0] * 0.65 * SHARE[j] / (all_folk[:, j] + 1 / TURNOVER)
+            pay_j = corrected(13 - j, 0.65 * SHARE[j] / (all_folk[:, j] + 1 / TURNOVER))
+            f = all_odds[:, 0] * pay_j
             s = [f.reshape(SHAPE)] + [np.zeros(SHAPE) for _ in range(j)]
             for axis in range(13):
                 other = [x.sum(axis=axis, keepdims=True) - x for x in s]
@@ -180,8 +188,15 @@ def compute_method_stats(method_rows, results, kuponger):
             expected_n = all_odds[row_codes].sum(axis=0)
             expected_payout = exp_level[row_codes].sum(axis=0)
 
+            # Expected correct on the best row: 13 - expected distance from the outcome to the nearest delivered row
+            nearest = np.full(SHAPE, 13, dtype=np.int8)
+            nearest.reshape(-1)[row_codes] = 0
+            for axis in range(13):
+                nearest = np.minimum(nearest, nearest.min(axis=axis, keepdims=True) + 1)
+            expected_best = 13 - float((all_odds[:, 0] * nearest.reshape(-1)).sum()) if len(idx) else 0.0
+
             row = {"Omgång": r["Omgång"], "Metod": method, "Medlemmar": members, "Rader": len(tokens),
-                   "Bästa rätt": best,
+                   "Bästa rätt": best, "Förväntat bästa rätt": expected_best,
                    "13 rätt": counts[13], "12 rätt": counts[12], "11 rätt": counts[11], "10 rätt": counts[10],
                    "Utdelning": payout, "ROI per medlem": (payout - len(tokens)) / members,
                    "Teoretiskt minst 13 rätt": chances[13], "Teoretiskt minst 12 rätt": chances[12],
@@ -205,7 +220,9 @@ def compute_method_stats(method_rows, results, kuponger):
     summary_rows = []
     for method, g in details.groupby("Metod"):
         row = {"Metod": method, "Bästa vecka": g["Utdelning per medlem"].max(), RATT: g["Bästa rätt"].mean(),
-               ROI: g["ROI per medlem"].mean(), "Total ROI (kr) per medlem": g["ROI per medlem"].sum()}
+               EXP_RATT: g["Förväntat bästa rätt"].mean(),
+               ROI: g["ROI per medlem"].mean(), ROI_SE: g["ROI per medlem"].std() / np.sqrt(len(g)),
+               "Total ROI (kr) per medlem": g["ROI per medlem"].sum()}
         for n in LEVELS:
             label = "13 rätt" if n == 13 else f"minst {n} rätt"
             reached = g[g["Bästa rätt"] >= n]
@@ -220,7 +237,7 @@ def compute_method_stats(method_rows, results, kuponger):
         summary_rows.append(row)
     summary = pd.DataFrame(summary_rows)
 
-    rounding = {"Bästa vecka": 0, RATT: 2, ROI: 0, "Total ROI (kr) per medlem": 0, "Veckor som bäst (%)": 3, EXP_ROI: 0}
+    rounding = {"Bästa vecka": 0, RATT: 2, EXP_RATT: 2, ROI: 0, ROI_SE: 1, "Total ROI (kr) per medlem": 0, "Veckor som bäst (%)": 3, EXP_ROI: 0}
     for n in LEVELS:
         label = "13 rätt" if n == 13 else f"minst {n} rätt"
         rounding[f"Hur ofta {label}?"] = 3
@@ -229,6 +246,7 @@ def compute_method_stats(method_rows, results, kuponger):
     summary = summary.round(rounding)
     details["ROI per medlem"] = details["ROI per medlem"].round(1)
     details["Förväntad ROI per medlem"] = details["Förväntad ROI per medlem"].round(1)
+    details["Förväntat bästa rätt"] = details["Förväntat bästa rätt"].round(2)
     details = details.drop(columns="Utdelning per medlem")
     for n in LEVELS:
         details[f"Teoretiskt minst {n} rätt"] = details[f"Teoretiskt minst {n} rätt"].round(5)
