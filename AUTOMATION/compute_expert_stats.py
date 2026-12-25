@@ -76,7 +76,11 @@ def score_row(row):
 
 def compute_stats(picks, results):
     """Returns (summary per expert, details per expert and round)."""
-    picks = picks[picks["player_name"].isin(EXPERTS)].copy()
+        
+    picks = picks.copy()
+    picks["player_name"] = picks["player_name"].str.strip()
+    picks = picks[picks["player_name"].isin(EXPERTS)]  
+    
     picks["Omgång"] = pd.to_datetime(picks["Omgång"], errors="coerce").dt.strftime("%Y-%m-%d")
     picks["ts"] = pd.to_datetime(picks["timestamp"], utc=True, format="ISO8601", errors="coerce")
     picks = picks.sort_values("ts").drop_duplicates(["Omgång", "player_name"], keep="last")
