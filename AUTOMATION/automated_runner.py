@@ -8,6 +8,7 @@ by how well they match the expert panel's picks.
 """
 
 import pandas as pd
+import numpy as np
 import itertools
 
 from AUTOMATION.payout_model import payout13
@@ -48,6 +49,22 @@ def _normalize_pick_symbols(pick_str):
     return {c for c in s if c in {"1", "X", "2"}}
 
 
+def _row_probabilities_and_sv_products(rows, baseline_df):
+    """
+    Vectorised: for every row (columns m1..m13), the probability of getting
+    13 correct under baseline_df's imp1/impx/imp2 and the product of the
+    Svenska Folket shares (as fractions) over the 13 picks.
+    """
+    prob = np.ones(len(rows))
+    sv_prod = np.ones(len(rows))
+    for m in range(1, 14):
+        picks = rows[f"m{m}"].astype(str).str.strip()
+        b = baseline_df[baseline_df["match_nr"].astype(int) == m].iloc[0]
+        prob *= picks.map({"1": b["imp1"], "X": b["impx"], "2": b["imp2"]}).fillna(1e-9).astype(float).values
+        sv_prod *= picks.map({"1": b["sv1"], "X": b["svx"], "2": b["sv2"]}).fillna(1e-6).astype(float).values / 100.0
+    return prob, sv_prod
+
+
 def compute_agreement_rank(unique_rows, expert_panel, baseline_df):
     """
     Ranks candidate rows by how well they match the expert panel's picks.
@@ -72,39 +89,22 @@ def compute_agreement_rank(unique_rows, expert_panel, baseline_df):
         DataFrame with unique_rows' columns plus agreement_inclusion,
         agreement_complements, row_probability - sorted best-first
     """
-    prob_lookup = {
-        int(row["match_nr"]): {"1": row["imp1"], "X": row["impx"], "2": row["imp2"]}
-        for _, row in baseline_df.iterrows()
-    }
+    inclusion = np.zeros(len(unique_rows), dtype=int)
+    complements = np.zeros(len(unique_rows), dtype=int)
+    prob = np.ones(len(unique_rows))
 
-    main_scores = []
-    tie_scores = []
-    prob_scores = []
-
-    for _, row in unique_rows.iterrows():
-        total_inclusion = 0
-        total_complements = 0
-        row_prob = 1.0
-
-        for m in range(1, 14):
-            pick = str(row[f"m{m}"]).strip()
-
-            for _, exp_row in expert_panel[expert_panel["match_nr"] == m].iterrows():
-                expert_symbols = _normalize_pick_symbols(exp_row.get("pick", ""))
-                if pick and pick in expert_symbols:
-                    total_inclusion += 1
-                    total_complements += (len(expert_symbols) - 1)
-
-            row_prob *= prob_lookup.get(m, {}).get(pick, 1e-9)
-
-        main_scores.append(total_inclusion)
-        tie_scores.append(total_complements)
-        prob_scores.append(row_prob)
+    for m in range(1, 14):
+        picks = unique_rows[f"m{m}"].astype(str).str.strip()
+        expert_symbols = [_normalize_pick_symbols(p) for p in expert_panel.loc[expert_panel["match_nr"] == m, "pick"]]
+        inclusion += picks.map({s: sum(s in e for e in expert_symbols) for s in "1X2"}).fillna(0).astype(int).values
+        complements += picks.map({s: sum(len(e) - 1 for e in expert_symbols if s in e) for s in "1X2"}).fillna(0).astype(int).values
+        row_b = baseline_df[baseline_df["match_nr"].astype(int) == m].iloc[0]
+        prob *= picks.map({"1": row_b["imp1"], "X": row_b["impx"], "2": row_b["imp2"]}).fillna(1e-9).values
 
     ranked = unique_rows.copy()
-    ranked["agreement_inclusion"] = main_scores
-    ranked["agreement_complements"] = tie_scores
-    ranked["row_probability"] = prob_scores
+    ranked["agreement_inclusion"] = inclusion
+    ranked["agreement_complements"] = complements
+    ranked["row_probability"] = prob
 
     ranked = ranked.sort_values(
         by=["agreement_inclusion", "agreement_complements", "row_probability"],
@@ -159,25 +159,10 @@ def compute_payout_rank(unique_rows, baseline_df, min_payout=500.0):
         DataFrame with unique_rows' columns plus expected_payout and
         row_probability - sorted best-first (only rows above min_payout)
     """
-    prob_lookup = {
-        int(row["match_nr"]): {"1": row["imp1"], "X": row["impx"], "2": row["imp2"]}
-        for _, row in baseline_df.iterrows()
-    }
-
-    payouts = []
-    probs = []
-
-    for _, row in unique_rows.iterrows():
-        payouts.append(compute_expected_payout(row, baseline_df))
-
-        row_prob = 1.0
-        for m in range(1, 14):
-            pick = str(row[f"m{m}"]).strip()
-            row_prob *= prob_lookup.get(m, {}).get(pick, 1e-9)
-        probs.append(row_prob)
+    probs, sv_prod = _row_probabilities_and_sv_products(unique_rows, baseline_df)
 
     ranked = unique_rows.copy()
-    ranked["expected_payout"] = payouts
+    ranked["expected_payout"] = payout13(sv_prod)
     ranked["row_probability"] = probs
 
     ranked = ranked[ranked["expected_payout"] >= min_payout].reset_index(drop=True)
@@ -336,25 +321,11 @@ def compute_value_rank(unique_rows, baseline_df, min_probability=0.00002):
         expected_payout, and expected_value - sorted best-first (only rows
         above min_probability)
     """
-    prob_lookup = {
-        int(row["match_nr"]): {"1": row["imp1"], "X": row["impx"], "2": row["imp2"]}
-        for _, row in baseline_df.iterrows()
-    }
-
-    probs = []
-    payouts = []
-
-    for _, row in unique_rows.iterrows():
-        row_prob = 1.0
-        for m in range(1, 14):
-            pick = str(row[f"m{m}"]).strip()
-            row_prob *= prob_lookup.get(m, {}).get(pick, 1e-9)
-        probs.append(row_prob)
-        payouts.append(compute_expected_payout(row, baseline_df))
+    probs, sv_prod = _row_probabilities_and_sv_products(unique_rows, baseline_df)
 
     ranked = unique_rows.copy()
     ranked["row_probability"] = probs
-    ranked["expected_payout"] = payouts
+    ranked["expected_payout"] = payout13(sv_prod)
     ranked["expected_value"] = ranked["row_probability"] * (ranked["expected_payout"] + 1)
 
     ranked = ranked[ranked["row_probability"] >= min_probability].reset_index(drop=True)
@@ -365,8 +336,6 @@ def compute_value_rank(unique_rows, baseline_df, min_probability=0.00002):
 
 
 
-
-import numpy as np
 
 def calculate_method_stats(top_rows, baseline_df, n_simulations=100000):
     """
